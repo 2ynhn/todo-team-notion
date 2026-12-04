@@ -267,6 +267,11 @@ a {text-decoration:none; color:var(--color);}
 .li .month {display:none;}
 .li .col-mm {text-align:center; font-size:12px;}
 .li .col-mm.is-empty {font-weight:400; color:var(--color-2);}
+/* 오늘 변동분(마지막 Notion 업로드 대비). 늘었으면 success, 줄었으면 중립색 —
+   공수를 줄인 게 잘못은 아니므로 경고색(danger)은 쓰지 않는다. */
+.li .col-mm-diff {font-size:10.5px; font-weight:700; margin-left:2px; white-space:nowrap;}
+.li .col-mm-diff.inc {color:var(--success);}
+.li .col-mm-diff.dec {color:var(--color-2);}
 .li .col-notion, .li .col-commit {min-width:0; text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 .li .col-commit {text-align:left; font-size:11.5px; font-family:var(--font-mono); color:var(--color-2);}
 .li .col-empty {color:var(--color-2); opacity:.6;}

@@ -16,6 +16,46 @@ let tempLi = '';
 let tempTodo = {};
 let limit = Infinity;
 
+// col-mm(투입 M/M)의 "오늘 늘어난 양" 표시용: 마지막으로 Notion에 업로드된 시점의
+// id별 month 값을 캐싱해둔다. 매일 퇴근 전 업로드하는 습관을 기준으로 삼아서,
+// "어제 몇 시" 같은 별도 스냅샷 타이머 없이도 사실상 전날 마감 값과 비교할 수 있다.
+let notionSavedMonthById = new Map();
+
+// fetchNotionFiles와 달리 alert 없이 조용히 실패한다 — 이 값은 보조 표시(diff)일
+// 뿐이라 네트워크 문제로 못 가져와도 전체 화면 로드를 방해하면 안 된다.
+async function fetchNotionSavedTodosSilently(userId) {
+	try {
+		const res = await fetch(`/todos/${encodeURIComponent(userId)}`);
+		if (!res.ok) return [];
+		const data = await res.json();
+		return Array.isArray(data.todos) ? data.todos : [];
+	} catch (e) {
+		console.error('notion saved todos(for mm diff) load failed:', e);
+		return [];
+	}
+}
+
+async function refreshNotionSavedMonths() {
+	const list = await fetchNotionSavedTodosSilently(masterId);
+	notionSavedMonthById = new Map(list.map((t) => [t.id, Number(t.month) || 0]));
+}
+
+// 업로드가 끝나면 방금 올린 내용이 곧 "마지막 Notion 저장본"이 되므로, 기준값을
+// 새로 받아와 col-mm의 (+n) 표시를 지운다(업로드된 항목들은 오늘 변동분이 0이 됨).
+document.addEventListener('todos:uploaded', () => {
+	refreshNotionSavedMonths().then(() => {
+		if (activeUser === masterId) {
+			renderTodos(todos.slice(0, limit));
+		}
+	});
+});
+
+// 0.0625 단위(Ymonth input의 step)로 더하고 뺄 때 생기는 부동소수점 오차
+// (예: 0.30000000000000004) 를 지운다.
+function roundMM(n) {
+	return Math.round(n * 10000) / 10000;
+}
+
 // Ctrl+Z 되돌리기용: 마지막으로 저장 성공한 시점의 todos 스냅샷(직렬화 문자열).
 // saveTodos()가 새 값을 저장하기 "직전"에 이 값을 localStorage로 옮겨 undo 대상으로 삼고,
 // 그 다음 이번에 저장하는 값으로 갱신한다.
@@ -216,6 +256,14 @@ async function loadTodoData(userId) {
 		console.log(userId);
 		// 새로고침 직후 첫 변경사항도 되돌릴 수 있도록, 로드 시점 상태를 기준으로 삼는다.
 		lastSavedSnapshot = JSON.stringify(todoData);
+
+		// col-mm "오늘 늘어난 양" 표시용 기준값을 백그라운드로 가져와서, 준비되면 다시
+		// 그린다(초기 렌더를 이 네트워크 요청 때문에 늦추지 않으려고 fire-and-forget).
+		refreshNotionSavedMonths().then(() => {
+			if (activeUser === masterId) {
+				renderTodos(todos.slice(0, limit));
+			}
+		});
 	} else {
 		const fileContent = await fetchNotionFiles(userId);
 		// fetchNotionFiles는 로드 실패 시 (alert 후) null을 반환한다
@@ -278,7 +326,20 @@ function buildTodoRowHTML(todo, isMaster) {
 		: `<span class="col-empty">–</span>`;
 
 	const hasMonth = todo.month !== undefined && todo.month !== null && todo.month !== '';
-	const mmCell = hasMonth ? todo.month : '–';
+	let mmCell = hasMonth ? todo.month : '–';
+	// master 본인 목록에서만, 마지막 Notion 업로드 대비 오늘 늘어난(또는 줄어든) 양을
+	// "(+0.25)"/"(-0.25)"로 덧붙인다. Notion에 아예 없던(오늘 새로 만든) 항목은
+	// 기준값을 0으로 보고 전체 값을 증가분으로 표시한다.
+	if (hasMonth && isMaster) {
+		const current = Number(todo.month) || 0;
+		const saved = notionSavedMonthById.has(todo.id) ? notionSavedMonthById.get(todo.id) : 0;
+		const diff = roundMM(current - saved);
+		if (diff !== 0) {
+			const sign = diff > 0 ? '+' : '-';
+			const diffClass = diff > 0 ? 'inc' : 'dec';
+			mmCell = `${todo.month} <span class="col-mm-diff ${diffClass}">(${sign}${Math.abs(diff)})</span>`;
+		}
+	}
 
 	const hasDetail = !!(todo.detail || todo.commit);
 	// 상세보기 버튼은 제목 글자 바로 뒤에 붙여서 보여준다. 실제 클릭 동작은
