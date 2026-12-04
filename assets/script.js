@@ -20,6 +20,10 @@ let limit = Infinity;
 // id별 month 값을 캐싱해둔다. 매일 퇴근 전 업로드하는 습관을 기준으로 삼아서,
 // "어제 몇 시" 같은 별도 스냅샷 타이머 없이도 사실상 전날 마감 값과 비교할 수 있다.
 let notionSavedMonthById = new Map();
+// 로드되기 전(맵이 비어있을 뿐인지, 아직 안 가져온 건지 구분 안 되는 상태)에는
+// diff를 계산하지 않는다 — 안 그러면 fetch가 끝나기 전 첫 렌더에서 모든 항목이
+// "저장본에 없음"으로 잘못 해석돼 전부 (+n) 배지가 잠깐 떴다 사라지는 깜빡임이 생긴다.
+let notionSavedMonthsLoaded = false;
 
 // fetchNotionFiles와 달리 alert 없이 조용히 실패한다 — 이 값은 보조 표시(diff)일
 // 뿐이라 네트워크 문제로 못 가져와도 전체 화면 로드를 방해하면 안 된다.
@@ -38,6 +42,24 @@ async function fetchNotionSavedTodosSilently(userId) {
 async function refreshNotionSavedMonths() {
 	const list = await fetchNotionSavedTodosSilently(masterId);
 	notionSavedMonthById = new Map(list.map((t) => [t.id, Number(t.month) || 0]));
+	notionSavedMonthsLoaded = true;
+}
+
+// uploadLastDay(설정된 경우)로 업로드 때 실제로 Notion에 올라가는 기간과 똑같은
+// 범위를 계산한다(getRecentTodos와 동일한 기준). 이 범위 밖의 오래된 항목은 애초에
+// 업로드 대상이 아니라서 Notion 저장본에 "없는" 게 당연하므로, diff 비교 대상에서
+// 제외해야 한다 — 안 그러면 오래전부터 있던 미변동 항목들이 전부 "신규 항목"처럼
+// 보여서 (+전체값) 배지가 계속 달려 있게 된다.
+function isWithinUploadWindow(dateStr) {
+	if (!uploadLastDay || uploadLastDay <= 0) return true;
+	const today = new Date();
+	today.setHours(0, 0, 0, 0);
+	const startDate = new Date(today);
+	startDate.setDate(startDate.getDate() - uploadLastDay);
+	const endDate = new Date(today);
+	endDate.setDate(endDate.getDate() + 30);
+	const d = new Date(dateStr);
+	return d >= startDate && d <= endDate;
 }
 
 // 업로드가 끝나면 방금 올린 내용이 곧 "마지막 Notion 저장본"이 되므로, 기준값을
@@ -329,8 +351,10 @@ function buildTodoRowHTML(todo, isMaster) {
 	let mmCell = hasMonth ? todo.month : '–';
 	// master 본인 목록에서만, 마지막 Notion 업로드 대비 오늘 늘어난(또는 줄어든) 양을
 	// "(+0.25)"/"(-0.25)"로 덧붙인다. Notion에 아예 없던(오늘 새로 만든) 항목은
-	// 기준값을 0으로 보고 전체 값을 증가분으로 표시한다.
-	if (hasMonth && isMaster) {
+	// 기준값을 0으로 보고 전체 값을 증가분으로 표시한다. 저장본을 아직 못 가져왔거나
+	// (notionSavedMonthsLoaded) uploadLastDay 범위 밖이라 애초에 비교 대상이 아닌
+	// 항목(isWithinUploadWindow)에는 diff를 표시하지 않는다.
+	if (hasMonth && isMaster && notionSavedMonthsLoaded && isWithinUploadWindow(todo.date)) {
 		const current = Number(todo.month) || 0;
 		const saved = notionSavedMonthById.has(todo.id) ? notionSavedMonthById.get(todo.id) : 0;
 		const diff = roundMM(current - saved);
